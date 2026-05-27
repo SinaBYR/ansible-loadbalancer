@@ -1,0 +1,82 @@
+- name: Common configuration for all nodes
+  hosts: all
+  become: yes
+  vars:
+    common_packages: [curl, git, vim]
+
+  tasks:
+    - name: Override all default repositories
+      copy:
+        dest: /etc/apt/sources.list
+        content: |
+          # deb http://deb.debian.org/debian bookworm main
+          # deb http://deb.debian.org/debian bookworm-updates main
+          # deb http://security.debian.org/debian-security bookworm-security main
+          deb http://mirror.arvancloud.ir/debian {{ ansible_distribution_release }} main
+      register: apt_sources_changed
+
+    - name: Update cache if sources were overridden
+      apt:
+        update_cache: yes
+      when: apt_sources_changed.changed
+
+    - name: Install common packages
+      apt:
+        name: "{{ item }}"
+        state: present
+      loop: "{{ common_packages }}"
+
+    - name: Set timezone to Asia/Tehran
+      timezone:
+        name: Asia/Tehran
+
+- name: Setup Web Servers
+  hosts: webservers
+  become: yes
+  
+  tasks:
+    - name: Install Nginx for Web
+      apt:
+        name: nginx
+        state: present
+
+    - name: Deploy Custom HTML
+      copy:
+        content: |
+          <html>
+          <body>
+            <h1>Managed by Ansible</h1>
+            <p>Hello from server: {{ ansible_hostname }}</p>
+            <p>IP Address: {{ ansible_default_ipv4.address }}</p>
+          </body>
+          </html>
+        dest: /var/www/html/index.html
+        mode: '0644'
+
+    - name: Ensure Nginx is running
+      service:
+        name: nginx
+        state: started
+        enabled: yes
+
+- name: Setup Load Balancer
+  hosts: loadbalancer
+  become: yes
+  tasks:
+    - name: Install Nginx for LB
+      apt:
+        name: nginx
+        state: present
+
+    - name: Configure LB Rules using Template
+      template:
+        src: nginx_lb.conf.j2
+        dest: /etc/nginx/sites-available/default
+      notify: restart-nginx
+
+  handlers:
+    - name: restart-nginx
+      service:
+        name: nginx
+        state: restarted
+
